@@ -1,0 +1,51 @@
+{
+  "authors": [
+    {
+      "email": "info@wicket.io",
+      "homepage": "https://wicket.io",
+      "name": "Wicket Inc."
+    }
+  ],
+  "autoload": {
+    "psr-4": {
+      "Wicket\\Forj\\": "src/"
+    }
+  },
+  "config": {
+    "platform-check": false,
+    "sort-packages": true
+  },
+  "description": "Wicket Forj Learn - records WooCommerce course purchases in Forj Learn",
+  "homepage": "https://github.com/industrialdev/wicket-wp-forj",
+  "keywords": [
+    "wordpress",
+    "woocommerce",
+    "forj",
+    "lms"
+  ],
+  "license": "GPL-2.0-or-later",
+  "minimum-stability": "RC",
+  "name": "industrialdev/wicket-wp-forj",
+  "prefer-stable": true,
+  "require": {
+    "php": ">=8.3"
+  },
+  "require-dev": {
+    "friendsofphp/php-cs-fixer": "^3"
+  },
+  "scripts": {
+    "check": [
+      "@cs:lint"
+    ],
+    "cs:fix": "php-cs-fixer fix",
+    "cs:lint": "php-cs-fixer fix --dry-run --diff",
+    "production": "composer install && composer cs:fix && composer install --no-dev --optimize-autoloader",
+    "version-bump": "@php ./.ci/version-bump.php"
+  },
+  "scripts-descriptions": {
+    "cs:lint": "Run PHP CS Fixer to check coding standards",
+    "version-bump": "Bump the plugin version in composer.json and the main plugin file. Pass patch|minor|major or an explicit X.Y.Z."
+  },
+  "type": "wordpress-plugin",
+  "version": "0.1.0"
+}
