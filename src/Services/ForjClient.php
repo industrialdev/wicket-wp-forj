@@ -18,9 +18,28 @@ final class ForjClient
 
     private const RATE_KEY = 'wicket_forj_rate_';
 
+    /** @var list<array<string, mixed>> */
+    private array $exchanges = [];
+
     public function __construct(
         private readonly Settings $settings,
     ) {}
+
+    /**
+     * Requests sent since clearExchanges(), each with Forj's answer, for log context.
+     * Credentials are never recorded.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function exchanges(): array
+    {
+        return $this->exchanges;
+    }
+
+    public function clearExchanges(): void
+    {
+        $this->exchanges = [];
+    }
 
     /**
      * @param array<string, mixed> $payload
@@ -89,18 +108,27 @@ final class ForjClient
             $args['body'] = wp_json_encode($payload);
         }
 
-        $response = wp_remote_request($credentials['base_url'] . '/' . $path, $args);
+        $url = $credentials['base_url'] . '/' . $path;
+        $response = wp_remote_request($url, $args);
 
         if (is_wp_error($response)) {
-            return ['code' => 0, 'body' => ['error_message' => $response->get_error_message()]];
+            $result = ['code' => 0, 'body' => ['error_message' => $response->get_error_message()]];
+        } else {
+            $body = json_decode((string) wp_remote_retrieve_body($response), true);
+            $result = [
+                'code' => (int) wp_remote_retrieve_response_code($response),
+                'body' => is_array($body) ? $body : [],
+            ];
         }
 
-        $body = json_decode((string) wp_remote_retrieve_body($response), true);
+        $this->exchanges[] = array_filter([
+            'request' => $method . ' ' . $url,
+            'body' => $payload,
+            'response_code' => $result['code'],
+            'response' => $result['body'],
+        ], static fn (mixed $value): bool => $value !== null);
 
-        return [
-            'code' => (int) wp_remote_retrieve_response_code($response),
-            'body' => is_array($body) ? $body : [],
-        ];
+        return $result;
     }
 
     private function purchaseRef(int $itemId): string

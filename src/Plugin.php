@@ -116,6 +116,7 @@ final class Plugin
         add_action('woocommerce_product_options_general_product_data', [$admin, 'renderProductField']);
         add_action('woocommerce_admin_process_product_object', [$admin, 'saveProductField']);
         add_action('woocommerce_after_order_itemmeta', [$admin, 'renderItemStatus'], 10, 2);
+        add_filter('woocommerce_hidden_order_itemmeta', [$admin, 'hideItemMeta']);
         add_filter('woocommerce_order_actions', [$admin, 'addOrderAction']);
         add_action('woocommerce_order_action_' . Admin::ORDER_ACTION, [$admin, 'handleOrderAction']);
     }

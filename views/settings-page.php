@@ -77,7 +77,7 @@ $environments = [
                         <input type="checkbox" name="wicket_forj[enabled]" value="1" <?php checked($settings->isEnabled()); ?>>
                         <?php esc_html_e('Send course purchases to Forj', 'wicket-forj'); ?>
                     </label>
-                    <p class="description"><?php esc_html_e('While this is off, orders are not queued. Use "Send to Forj Learn" on an order to send it later.', 'wicket-forj'); ?></p>
+                    <p class="description"><?php esc_html_e('While this is off, nothing is sent to Forj. Orders paid while it is off are not sent when you turn it back on.', 'wicket-forj'); ?><br><?php esc_html_e('To send one of those, open the order and choose "Send to Forj Learn" under Order actions. You can still tick "Forj Learn product" on products while this is off.', 'wicket-forj'); ?></p>
                 </td>
             </tr>
         </table>

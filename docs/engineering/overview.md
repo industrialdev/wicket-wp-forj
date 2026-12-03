@@ -7,6 +7,8 @@ source_files: ["wicket-wp-forj.php", "src/Plugin.php", "src/Services/Settings.ph
 
 # Engineering Overview
 
+For what the plugin does and why, read [How Forj Learn Works](../product/how-it-works.md) first.
+
 ## Shape
 
 The plugin follows the atlas plugin-initialization convention. The main file only guards, loads the Composer autoloader and boots `Plugin` on `plugins_loaded`. `Plugin` builds the services and registers every hook. Services never call `add_action` or `add_filter`.
@@ -15,7 +17,7 @@ The plugin follows the atlas plugin-initialization convention. The main file onl
 |---|---|
 | `Plugin` | Builds services, registers hooks, declares HPOS compatibility |
 | `Services\Settings` | `wicket_forj_settings` option: environment, enable flag, prod/stage credential sets; sodium encryption; namespaces |
-| `Services\ForjClient` | `wp_remote_request` wrapper with Basic auth and a per-minute request budget |
+| `Services\ForjClient` | `wp_remote_request` wrapper with Basic auth, a per-minute request budget and a record of requests for log context |
 | `Services\PurchasePayload` | Builds the `POST /commerce/purchases` body for one line item |
 | `Services\PurchaseSync` | Order triggers, Action Scheduler jobs, line-item status |
 | `Services\Admin` | Settings page, product checkbox, line-item status display, order action |
@@ -25,17 +27,19 @@ The plugin has no dependency on any Wicket base plugin. It needs WooCommerce, an
 ## Flow
 
 ```
-order -> processing/completed      queueOrder(): schedule wicket_forj_send for flagged items with no status
+order -> processing/completed      queueOrder(): schedule wicket_forj_send for flagged items with no status, plus a "queued" order note
 wicket_forj_send   [item, attempt] POST /commerce/purchases
                                      201 -> status sent, store purchase id, schedule check (+2 min)
-                                     422 -> GET purchase: 200 -> sent (already recorded); 404 -> failed
+                                     422 -> GET purchase: 200, same person and product -> sent (already recorded)
+                                            200, other person or product, or 404 -> failed
                                      429 / 5xx / transport -> retry with backoff, then failed
                                      other 4xx -> failed
 wicket_forj_check  [item, attempt] GET /commerce/purchases/woocommerce-order-item:{item}
                                      fulfilled -> fulfilled; error -> failed; cancelled/rescinded -> cancelled
                                      received/pending_availability -> re-check with backoff, then pending
-order -> cancelled/refunded        cancelOrder(): schedule wicket_forj_cancel for recorded items
-woocommerce_order_refunded         handleRefund(): full line-item refund -> cancel; partial -> order note
+order -> cancelled/refunded        cancelOrder(): schedule wicket_forj_cancel for recorded items, plus a "queued cancellation" note
+woocommerce_order_refunded         handleRefund(): full line-item refund -> cancel (same note); partial -> order note
+                                   A full refund fires both hooks; dedupe leaves one job and one note.
 wicket_forj_cancel [item, attempt] POST .../cancel -> 202: cancelling + check; 404: cancelled
 ```
 
@@ -44,6 +48,12 @@ Backoff: 60 × 2^attempt seconds (1, 2, 4, 8, 16 minutes), then `failed`. When t
 Every job re-reads the line-item status first, so a duplicate or late job does nothing. Order-event scheduling is deduped with `as_has_scheduled_action()`. In-job reschedules skip that check, because Action Scheduler counts the running action as scheduled.
 
 A send job also does nothing if the order is no longer Processing or Completed. If sending is turned off, a job marks the item failed so it appears in the retry list.
+
+## Logging
+
+`PurchaseSync::log()` writes to the WooCommerce logger, source `wicket-forj`: `error` when an item fails, `info` for other status changes, `warning` for each retry. The message is `Order #{order number}, item {line item ID} ("{item name}"): {status}. {message}`.
+
+Context, shown as **Additional context** in the log viewer: `order_id`, `item_id`, `product_id`, `purchase_id` (once set), `environment`, `job`, `attempt` and `forj_requests`. `ForjClient` records each request in memory as `request` (method and URL), `body` (if any), `response_code` and `response`, never headers. `PurchaseSync::begin()` clears that record when a job starts, so an entry carries only its own job's requests. Bodies include the buyer's email, name and person UUID.
 
 ## Payload
 
@@ -55,7 +65,7 @@ A send job also does nothing if the order is no longer Processing or Completed. 
 | `discount` | (Line subtotal − line total) ÷ quantity |
 | `currency_code` | Order currency |
 | `entitlement` | Subscription line: date paid → subscription `next_payment`, else `end`. One-off: `null`/`null` (no expiry) |
-| `product.external_ids` | `woocommerce-product:{product ID}` |
+| `product.external_ids` | `woocommerce-product-id:{product ID}` |
 | `user` | `wicket-person-uuid:{user_login}` plus email and names from the WP user, falling back to billing |
 
 The person UUID is the customer's `user_login`, validated as a UUID and sent unchanged. Forj matches external IDs case-sensitively. With no UUID, the item fails and nothing is sent. Forj's purchase API has no pricing-tier field; the tier belongs to the Forj user.
@@ -86,6 +96,7 @@ Registered by `Plugin` (priority 10):
 | `admin_menu`, `admin_post_wicket_forj_save`, `admin_post_wicket_forj_retry` | `Admin` |
 | `woocommerce_product_options_general_product_data`, `woocommerce_admin_process_product_object` | `Admin` product checkbox |
 | `woocommerce_after_order_itemmeta` (2 args) | `Admin::renderItemStatus` |
+| `woocommerce_hidden_order_itemmeta` (filter) | `Admin::hideItemMeta`: hides the raw `_wicket_forj_*` rows that `renderItemStatus` replaces |
 | `woocommerce_order_actions`, `woocommerce_order_action_wicket_forj_send` | `Admin` order action |
 | `before_woocommerce_init` | `Plugin::declareHposCompatibility` |
 
@@ -102,7 +113,10 @@ Reference: https://mobilize.readme.io/reference/getting-started. Implementation 
 
 - Basic auth (key:secret). 100 requests per minute per IP; 429 has an empty body.
 - 422 covers duplicate purchase IDs, unresolvable products and user conflicts, with undocumented messages. The plugin tells them apart by reading the purchase back.
+- `woocommerce-order-item` is the plugin's own namespace; Forj leaves purchase namespaces to the caller. Line item IDs are unique only within one database: a staging copy or a restored backup issues them again. So `PurchaseSync::isSamePurchase()` accepts a read-back only when a person external ID (or, failing that, the email) and a product external ID match what was sent.
 - `GET /membership_tiers` backs the connected flag.
+- User resolution (create-purchase reference): Forj tries `user.id`, then each `user.external_ids` entry, then `email`. No match plus an email creates a user. `first_name`/`last_name` are used only on create. External IDs the user lacks are added; one already linked to another resource returns 422.
+- Cancel is asynchronous: 202 returns before Forj revokes access, so the plugin confirms with a later GET. `rescinded` means Forj ended the purchase because its external IDs changed; the plugin treats it like `cancelled`.
 
 ## Tests
 
@@ -113,6 +127,17 @@ docker compose exec php sh -c 'cd /var/www/qa && composer test:unit:forj'
 ```
 
 The package has `development` status, so the full Unit suite skips it until promotion.
+
+## Running jobs by hand
+
+Jobs are ordinary Action Scheduler actions in group `wicket-forj`. Run one from WooCommerce → Status → Scheduled Actions (**Run**), or with WP-CLI:
+
+```
+wp action-scheduler action run <action ID>
+```
+
+- On sites whose Action Scheduler migration from the posts store has not finished (HybridStore), `wp action-scheduler run --group=wicket-forj` fails with "group does not exist". Run actions by ID instead. `wp action-scheduler run` without `--group` runs every due action on the site, not only Forj's.
+- `wp eval 'do_action("wicket_forj_check", <item ID>, 5);'` runs one final check now. It records whatever Forj answers (an item Forj has not finished becomes pending) and writes a log entry, which an ordinary check skips while Forj's answer is unchanged.
 
 ## Known limits
 
