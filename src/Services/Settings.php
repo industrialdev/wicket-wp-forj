@@ -22,7 +22,7 @@ final class Settings
 
     public const DEFAULT_NAMESPACES = [
         'person' => 'wicket-person-uuid',
-        'product' => 'woocommerce-product',
+        'product' => 'woocommerce-product-id',
         'order_item' => 'woocommerce-order-item',
     ];
 

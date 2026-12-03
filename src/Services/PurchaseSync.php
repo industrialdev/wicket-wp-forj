@@ -45,6 +45,9 @@ final class PurchaseSync
     /** Forj answers 201 before fulfilment runs, so the first check waits a little. */
     private const CHECK_DELAY = 120;
 
+    /** @var array{job: string, attempt: int} The running job, for log context. */
+    private array $job = ['job' => '', 'attempt' => 0];
+
     public function __construct(
         private readonly Settings $settings,
         private readonly ForjClient $client,
@@ -63,8 +66,8 @@ final class PurchaseSync
         }
 
         foreach ($this->productItems($order) as $item) {
-            if ($this->isForjProduct($item) && $this->status($item) === '') {
-                $this->schedule(self::SEND, $item->get_id(), 0, 0, true);
+            if ($this->isForjProduct($item) && $this->status($item) === '' && $this->schedule(self::SEND, $item->get_id(), 0, 0, true)) {
+                $order->add_order_note(sprintf('Forj Learn: queued "%s" for sending.', $item->get_name()));
             }
         }
     }
@@ -82,7 +85,7 @@ final class PurchaseSync
 
         foreach ($this->productItems($order) as $item) {
             if (in_array($this->status($item), self::RECORDED, true)) {
-                $this->schedule(self::CANCEL, $item->get_id(), 0, 0, true);
+                $this->queueCancel($order, $item);
             }
         }
     }
@@ -107,7 +110,7 @@ final class PurchaseSync
             }
 
             if ($this->isFullyRefunded($order, $item)) {
-                $this->schedule(self::CANCEL, $item->get_id(), 0, 0, true);
+                $this->queueCancel($order, $item);
             } else {
                 $order->add_order_note(sprintf('Forj Learn: partial refund on "%s". Course access is unchanged.', $item->get_name()));
             }
@@ -169,6 +172,8 @@ final class PurchaseSync
      */
     public function send(mixed $itemId, mixed $attempt = 0): void
     {
+        $attempt = (int) $attempt;
+        $this->begin(self::SEND, $attempt);
         $loaded = $this->lineItem((int) $itemId);
 
         if ($loaded === null) {
@@ -176,7 +181,6 @@ final class PurchaseSync
         }
 
         [$order, $item] = $loaded;
-        $attempt = (int) $attempt;
 
         if (!in_array($this->status($item), ['', self::FAILED], true) || !$order->has_status(['processing', 'completed'])) {
             return;
@@ -219,7 +223,11 @@ final class PurchaseSync
             }
 
             if ($existing['code'] === 200) {
-                $this->recorded($order, $item, $existing['body']);
+                if ($this->isSamePurchase($payload, $existing['body'])) {
+                    $this->recorded($order, $item, $existing['body']);
+                } else {
+                    $this->fail($order, $item, 'Forj already has a purchase for a different person or product under this line item ID, likely sent from a staging copy or before a database restore. Resolve it in Forj; retrying will fail the same way.');
+                }
 
                 return;
             }
@@ -241,6 +249,8 @@ final class PurchaseSync
      */
     public function check(mixed $itemId, mixed $attempt = 0): void
     {
+        $attempt = (int) $attempt;
+        $this->begin(self::CHECK, $attempt);
         $loaded = $this->lineItem((int) $itemId);
 
         if ($loaded === null) {
@@ -248,7 +258,6 @@ final class PurchaseSync
         }
 
         [$order, $item] = $loaded;
-        $attempt = (int) $attempt;
         $status = $this->status($item);
 
         if (!in_array($status, [self::SENT, self::PENDING, self::CANCELLING], true) || !$this->ensureEnabled($order, $item)) {
@@ -272,14 +281,14 @@ final class PurchaseSync
         $fulfilment = (string) ($response['body']['fulfillment_status'] ?? '');
 
         if (in_array($fulfilment, ['cancelled', 'rescinded'], true)) {
-            $this->update($item, self::CANCELLED, 'Forj status: ' . $fulfilment . '.');
+            $this->update($order, $item, self::CANCELLED, 'Forj status: ' . $fulfilment . '.');
             $order->add_order_note(sprintf('Forj Learn: access to "%s" is cancelled.', $item->get_name()));
 
             return;
         }
 
         if ($status !== self::CANCELLING && $fulfilment === 'fulfilled') {
-            $this->update($item, self::FULFILLED, 'Forj granted access.');
+            $this->update($order, $item, self::FULFILLED, 'Forj granted access.');
             $order->add_order_note(sprintf('Forj Learn: access granted for "%s".', $item->get_name()));
 
             return;
@@ -299,12 +308,12 @@ final class PurchaseSync
         }
 
         if ($status === self::CANCELLING) {
-            $this->update($item, self::CANCELLING, 'Forj has not confirmed the cancellation yet.');
+            $this->update($order, $item, self::CANCELLING, 'Forj has not confirmed the cancellation yet.');
 
             return;
         }
 
-        $this->update($item, self::PENDING, sprintf('Forj status is still "%s". Forj keeps retrying; use "Send to Forj Learn" to check again.', $fulfilment));
+        $this->update($order, $item, self::PENDING, sprintf('Forj status is still "%s". Forj keeps retrying; use "Send to Forj Learn" to check again.', $fulfilment));
     }
 
     /**
@@ -312,6 +321,8 @@ final class PurchaseSync
      */
     public function cancel(mixed $itemId, mixed $attempt = 0): void
     {
+        $attempt = (int) $attempt;
+        $this->begin(self::CANCEL, $attempt);
         $loaded = $this->lineItem((int) $itemId);
 
         if ($loaded === null) {
@@ -319,7 +330,6 @@ final class PurchaseSync
         }
 
         [$order, $item] = $loaded;
-        $attempt = (int) $attempt;
         $cancellable = [...self::RECORDED, self::CANCELLING, self::FAILED];
 
         if (!in_array($this->status($item), $cancellable, true) || !$this->ensureEnabled($order, $item)) {
@@ -335,7 +345,7 @@ final class PurchaseSync
         }
 
         if (in_array($response['code'], [200, 202], true)) {
-            $this->update($item, self::CANCELLING, 'Cancellation requested.');
+            $this->update($order, $item, self::CANCELLING, 'Cancellation requested.');
             $order->add_order_note(sprintf('Forj Learn: cancellation requested for "%s".', $item->get_name()));
             $this->schedule(self::CHECK, $item->get_id(), 0, self::CHECK_DELAY);
 
@@ -343,12 +353,22 @@ final class PurchaseSync
         }
 
         if ($response['code'] === 404) {
-            $this->update($item, self::CANCELLED, 'Not found in Forj, so there was nothing to cancel.');
+            $this->update($order, $item, self::CANCELLED, 'Not found in Forj, so there was nothing to cancel.');
 
             return;
         }
 
         $this->retryOrFail(self::CANCEL, $order, $item, $attempt, $response);
+    }
+
+    /**
+     * A full refund fires both the refund and the Refunded status hooks; dedupe keeps it to one job and one note.
+     */
+    private function queueCancel(WC_Order $order, WC_Order_Item_Product $item): void
+    {
+        if ($this->schedule(self::CANCEL, $item->get_id(), 0, 0, true)) {
+            $order->add_order_note(sprintf('Forj Learn: queued cancellation of "%s".', $item->get_name()));
+        }
     }
 
     private function resendItem(WC_Order $order, WC_Order_Item_Product $item): bool
@@ -378,8 +398,8 @@ final class PurchaseSync
     {
         $purchaseId = is_string($purchase['id'] ?? null) ? $purchase['id'] : '';
 
-        $this->update($item, self::SENT, 'Recorded in Forj. Waiting for fulfilment.', $purchaseId);
-        $order->add_order_note(sprintf('Forj Learn: recorded "%s" (purchase %s).', $item->get_name(), $purchaseId));
+        $this->update($order, $item, self::SENT, 'Recorded in Forj. Waiting for Forj to grant course access.', $purchaseId);
+        $order->add_order_note(sprintf('Forj Learn: recorded "%s" (Forj purchase ID %s).', $item->get_name(), $purchaseId));
         $this->schedule(self::CHECK, $item->get_id(), 0, self::CHECK_DELAY);
     }
 
@@ -389,8 +409,16 @@ final class PurchaseSync
     private function retryOrFail(string $hook, WC_Order $order, WC_Order_Item_Product $item, int $attempt, array $response): void
     {
         if ($this->isRetryable($response['code']) && $attempt < self::MAX_ATTEMPTS) {
-            $this->log('warning', sprintf('Item %d: %s did not succeed (%s). Retrying.', $item->get_id(), $hook, $this->message($response)));
-            $this->schedule($hook, $item->get_id(), $attempt + 1, $this->backoff($attempt));
+            $delay = $this->backoff($attempt);
+            $this->log('warning', $order, $item, sprintf(
+                '%s did not succeed, retry %d of %d in %d min. %s',
+                $hook,
+                $attempt + 1,
+                self::MAX_ATTEMPTS,
+                intdiv($delay, 60),
+                $this->message($response),
+            ));
+            $this->schedule($hook, $item->get_id(), $attempt + 1, $delay);
 
             return;
         }
@@ -400,7 +428,7 @@ final class PurchaseSync
 
     private function fail(WC_Order $order, WC_Order_Item_Product $item, string $message): void
     {
-        $this->update($item, self::FAILED, $message);
+        $this->update($order, $item, self::FAILED, $message);
         $order->add_order_note(sprintf('Forj Learn: "%s" failed. %s', $item->get_name(), $message));
     }
 
@@ -415,7 +443,7 @@ final class PurchaseSync
         return false;
     }
 
-    private function update(WC_Order_Item_Product $item, string $status, string $message, string $purchaseId = ''): void
+    private function update(WC_Order $order, WC_Order_Item_Product $item, string $status, string $message, string $purchaseId = ''): void
     {
         $item->update_meta_data(self::META_STATUS, $status);
         $item->update_meta_data(self::META_MESSAGE, $message);
@@ -426,20 +454,34 @@ final class PurchaseSync
 
         $item->save();
 
-        $this->log($status === self::FAILED ? 'error' : 'info', sprintf('Item %d: %s. %s', $item->get_id(), $status, $message));
+        $this->log($status === self::FAILED ? 'error' : 'info', $order, $item, $status . '. ' . $message);
     }
 
-    private function schedule(string $hook, int $itemId, int $attempt, int $delay, bool $dedupe = false): void
+    /**
+     * A job starts: its hook and attempt go into its log entries, with only the Forj requests it sends.
+     */
+    private function begin(string $hook, int $attempt): void
+    {
+        $this->job = ['job' => $hook, 'attempt' => $attempt];
+        $this->client->clearExchanges();
+    }
+
+    /**
+     * @return bool False when dedupe found the job already queued.
+     */
+    private function schedule(string $hook, int $itemId, int $attempt, int $delay, bool $dedupe = false): bool
     {
         $args = [$itemId, $attempt];
 
         // Only dedupe when queueing from order events. Action Scheduler counts the
         // running action as scheduled, so a job rescheduling itself must skip this.
         if ($dedupe && as_has_scheduled_action($hook, $args, self::GROUP)) {
-            return;
+            return false;
         }
 
         as_schedule_single_action(time() + $delay, $hook, $args, self::GROUP);
+
+        return true;
     }
 
     private function isFullyRefunded(WC_Order $order, WC_Order_Item_Product $item): bool
@@ -449,6 +491,44 @@ final class PurchaseSync
         $total = round((float) $item->get_total(), 2);
 
         return $refundedQuantity >= (int) $item->get_quantity() || ($total > 0 && $refundedTotal >= $total);
+    }
+
+    /**
+     * Line item IDs repeat across databases (a staging copy, a restored backup), so the
+     * purchase Forj holds under this item's ID only counts if it is for the same person
+     * and product. The person matches on the UUID, or on email when Forj's user lacks it.
+     *
+     * @param array<string, mixed> $payload
+     * @param array<mixed> $purchase
+     */
+    private function isSamePurchase(array $payload, array $purchase): bool
+    {
+        $sentEmail = $payload['user']['email'] ?? null;
+        $heldEmail = $purchase['user']['email'] ?? null;
+
+        $samePerson = array_intersect($this->externalIds($payload['user'] ?? null), $this->externalIds($purchase['user'] ?? null)) !== []
+            || (is_string($sentEmail) && is_string($heldEmail) && $sentEmail !== '' && strcasecmp($sentEmail, $heldEmail) === 0);
+
+        $sameProduct = array_intersect($this->externalIds($payload['product'] ?? null), $this->externalIds($purchase['product'] ?? null)) !== [];
+
+        return $samePerson && $sameProduct;
+    }
+
+    /**
+     * @return list<string> "namespace:id" for each external ID on a Forj user or product.
+     */
+    private function externalIds(mixed $entity): array
+    {
+        $ids = is_array($entity) && is_array($entity['external_ids'] ?? null) ? $entity['external_ids'] : [];
+        $pairs = [];
+
+        foreach ($ids as $id) {
+            if (is_array($id) && is_scalar($id['namespace'] ?? null) && is_scalar($id['id'] ?? null)) {
+                $pairs[] = $id['namespace'] . ':' . $id['id'];
+            }
+        }
+
+        return $pairs;
     }
 
     private function isRetryable(int $code): bool
@@ -516,8 +596,27 @@ final class PurchaseSync
         return is_string($status) ? $status : '';
     }
 
-    private function log(string $level, string $message): void
+    /**
+     * WooCommerce shows the context under the entry as "Additional context".
+     */
+    private function log(string $level, WC_Order $order, WC_Order_Item_Product $item, string $message): void
     {
-        wc_get_logger()->log($level, $message, ['source' => self::GROUP]);
+        $purchaseId = $item->get_meta(self::META_PURCHASE_ID);
+
+        $context = array_filter([
+            'order_id' => $order->get_id(),
+            'item_id' => $item->get_id(),
+            'product_id' => $item->get_product_id(),
+            'purchase_id' => is_string($purchaseId) && $purchaseId !== '' ? $purchaseId : null,
+            'environment' => $this->settings->environment(),
+            ...$this->job,
+            'forj_requests' => $this->client->exchanges(),
+        ], static fn (mixed $value): bool => $value !== null && $value !== []);
+
+        wc_get_logger()->log(
+            $level,
+            sprintf('Order #%s, item %d ("%s"): %s', $order->get_order_number(), $item->get_id(), $item->get_name(), $message),
+            ['source' => self::GROUP] + $context,
+        );
     }
 }

@@ -84,7 +84,7 @@ final class Admin
     {
         $id = "wicket-forj-{$environment}-{$field}";
         $saved = $this->settings->hasSecret($environment, $field)
-            ? '<p class="description">' . esc_html__('Saved. Leave blank to keep the current value.', 'wicket-forj') . '</p>'
+            ? '<p class="description"><em>' . esc_html__('A value is currently saved and hidden for security. Enter a new value to replace it, or leave this blank to keep it.', 'wicket-forj') . '</em></p>'
             : '';
 
         // The ignore attributes stop password managers filling in the admin's
@@ -142,6 +142,20 @@ final class Admin
         $enabled = !empty($_POST[PurchaseSync::PRODUCT_FLAG]) && $product->is_type(['simple', 'subscription']);
 
         $product->update_meta_data(PurchaseSync::PRODUCT_FLAG, $enabled ? 'yes' : 'no');
+    }
+
+    /**
+     * renderItemStatus() shows the same data, so the raw meta rows stay hidden.
+     *
+     * @return array<mixed>
+     */
+    public function hideItemMeta(mixed $keys): array
+    {
+        return array_merge(is_array($keys) ? $keys : [], [
+            PurchaseSync::META_STATUS,
+            PurchaseSync::META_MESSAGE,
+            PurchaseSync::META_PURCHASE_ID,
+        ]);
     }
 
     public function renderItemStatus(mixed $itemId, mixed $item): void
