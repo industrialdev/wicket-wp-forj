@@ -398,8 +398,8 @@ final class PurchaseSync
     {
         $purchaseId = is_string($purchase['id'] ?? null) ? $purchase['id'] : '';
 
-        $this->update($order, $item, self::SENT, 'Recorded in Forj. Waiting for Forj to grant course access.', $purchaseId);
-        $order->add_order_note(sprintf('Forj Learn: recorded "%s" (Forj purchase ID %s).', $item->get_name(), $purchaseId));
+        $this->update($order, $item, self::SENT, 'Sent to Forj. Waiting for Forj to grant course access.', $purchaseId);
+        $order->add_order_note(sprintf('Forj Learn: sent "%s" to Forj (Forj purchase ID %s).', $item->get_name(), $purchaseId));
         $this->schedule(self::CHECK, $item->get_id(), 0, self::CHECK_DELAY);
     }
 

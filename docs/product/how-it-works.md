@@ -40,7 +40,7 @@ Forj's API docs do not say whether a new account gets an invitation or welcome e
 ## What happens to an order
 
 1. **Paid.** Each Forj product line is queued. Order note: "queued for sending".
-2. **Recorded.** Usually within a minute, a background job sends the purchase. Status **sent**.
+2. **Sent.** Usually within a minute, a background job sends the purchase and Forj accepts it. Status **sent**. Order note: "sent", with the Forj purchase ID.
 3. **Access granted.** Forj grants access on its side. The plugin checks 2 minutes later. Status **fulfilled**. If Forj still cannot grant access after about 30 minutes of checks, usually because the course is unpublished, the status is **pending** and Forj keeps retrying on its side.
 4. **Refunded or cancelled.** A full refund or cancellation sends a cancel to Forj. Status **cancelling**, then **cancelled** about 2 minutes later. A partial refund only adds a note.
 
@@ -49,7 +49,7 @@ Every step waits for a background job or for Forj. [Order Timelines](order-timel
 ## Things that surprise people
 
 - **Nothing happens during checkout.** All Forj traffic runs in the background through Action Scheduler, so a slow Forj never slows checkout. The site needs a working cron for this. See [Requirements](settings-forj-learn.md#requirements).
-- **Recorded is not access.** **sent** means Forj has the purchase. **fulfilled** means the buyer has access.
+- **Sent is not access.** **sent** means Forj has the purchase. **fulfilled** means the buyer has access.
 - **Subscriptions renew as new purchases.** Each paid renewal order is sent as its own purchase, with access until the next payment date. A missed renewal ends access on that date. One-off purchases never expire.
 - **Buying the same course again** creates another purchase. Forj accepts it.
 - **The Sending switch does not catch up.** Orders paid while it is off are never sent automatically.
