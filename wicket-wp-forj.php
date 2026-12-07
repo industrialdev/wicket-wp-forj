@@ -4,7 +4,7 @@
  * Plugin Name: Wicket Forj Learn
  * Plugin URI: https://github.com/industrialdev/wicket-wp-forj
  * Description: Records WooCommerce course purchases in Forj Learn.
- * Version: 0.1.1
+ * Version: 0.1.2
  * Requires at least: 6.5
  * Requires PHP: 8.3
  * Requires Plugins: woocommerce

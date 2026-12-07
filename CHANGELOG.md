@@ -5,6 +5,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 <!-- new releases inserted below this line -->
 
+## [0.1.2] - 2026-12-07
+
+### Fixed
+- say "sent" instead of "recorded" in Forj order notes
+
+
 ## [0.1.1] - 2026-12-03
 
 ### Added
