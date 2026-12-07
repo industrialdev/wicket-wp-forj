@@ -69,11 +69,11 @@ Each section holds one credential set.
 
 Each Forj line item on an order shows a status under the item name.
 
-Order notes record each step. "Queued for sending" appears when the order is paid. Sending runs in the background, so "recorded" follows a minute or so later. Its Forj purchase ID is Forj's own reference for the purchase: quote it to Forj support. For every status, message and note in order, with the waits between them, see [Order Timelines](order-timelines.md).
+Order notes record each step. "Queued for sending" appears when the order is paid. Sending runs in the background, so "sent" follows a minute or so later. Its Forj purchase ID is Forj's own reference for the purchase: quote it to Forj support. For every status, message and note in order, with the waits between them, see [Order Timelines](order-timelines.md).
 
 | Status | Meaning | Action |
 |---|---|---|
-| sent | Forj recorded the purchase and is granting course access on its side. A check is scheduled. | None |
+| sent | Forj has the purchase and is granting course access on its side. A check is scheduled. | None |
 | fulfilled | Forj granted access. | None |
 | pending | Forj has not finished after about 30 minutes, often because the course is unpublished or enrollment is off. Forj keeps retrying on its side. | Check the course in Forj, then use **Send to Forj Learn** to check again |
 | failed | The purchase could not be recorded or fulfilled. The reason shows under the status and in an order note. | Fix the cause, then retry |

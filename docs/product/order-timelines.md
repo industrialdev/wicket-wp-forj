@@ -21,7 +21,7 @@ The order screen does not refresh itself. Reload it to see changes. "Status" bel
 | Step | What the order shows | Then |
 |---|---|---|
 | 1. Order is paid (Processing or Completed) | No status yet. Note: `Forj Learn: queued "Course" for sending.` | Wait for the next background run |
-| 2. Forj records the purchase | Status **sent**: "Recorded in Forj. Waiting for Forj to grant course access." Note: `Forj Learn: recorded "Course" (Forj purchase ID …).` | Wait 2 minutes |
+| 2. Purchase sent to Forj, and Forj accepts it | Status **sent**: "Sent to Forj. Waiting for Forj to grant course access." Note: `Forj Learn: sent "Course" to Forj (Forj purchase ID …).` | Wait 2 minutes |
 | 3. Forj has granted access | Status **fulfilled**: "Forj granted access." Note: `Forj Learn: access granted for "Course".` | Done |
 
 Forj usually grants access within those 2 minutes. The buyer can often see the course in Forj before the order says **fulfilled**.
